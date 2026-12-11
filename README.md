@@ -41,3 +41,17 @@ It needs a `.env` file with an `OPENROUTER_API_KEY` line. That file is not commi
 `check_numbers.py` counts the bookings from 2026-11-23 to 2026-11-29 in two independent ways. The first is the same SQL query the app uses, a join of bookings, customers, holidays and school breaks in DuckDB. The second reads `db/data/bookings.csv` with polars and counts the rows in that period, with no SQL at all. Both give 198, which is the number the app shows for that week.
 
 Run it with `uv run python check_numbers.py`.
+
+## Your SQL join and your AI step
+
+**The SQL join.** The query is in [`app.py`, lines 23-37](https://github.com/parmstrongbofill/padelhub-planner/blob/main/app.py#L23-L37). It joins the `bookings` table with `customers` on `b.customer_id = c.customer_id`, so that I know whether each booking was made by a student. It also joins `bookings` with `holidays` where the booking date equals the holiday date, and with `school_breaks` where the booking date is between the start and the end of a break. I used a LEFT JOIN for holidays and school breaks because most days are not holidays, and a normal join would drop those days. The dates the owner asks about go into the query as `?` parameters instead of being pasted into the text, so nobody can type commands that change the query.
+
+**The AI step.** The AI is used twice, in [`question_to_dates`](https://github.com/parmstrongbofill/padelhub-planner/blob/main/app.py#L86-L99) and in [`write_suggestion`](https://github.com/parmstrongbofill/padelhub-planner/blob/main/app.py#L116-L131). First, it reads the owner's question and returns a start date and an end date. Second, it takes the totals for the period and for the same days last year, the percent change, and the holidays and school breaks in those days, and it writes one sentence of advice. The AI never writes SQL. Its answer is only a pair of dates, and `clean_dates` checks them before they go into the query. If the AI gets it wrong, it still cannot change or damage the database, which the app opens as read-only. I need AI here because without it the owner would have to pick the dates, find the same days last year and spot the holidays by hand.
+
+## The verification question
+
+I asked the app "How was Christmas week?" to see what the AI would do with a holiday that has not happened yet. The AI chose 2025-12-22 to 2025-12-28, which is last year's Christmas week and not this year's. I did not accept it just because the app showed it. I checked on a calendar that those dates are a Monday-to-Sunday week that includes December 25.
+
+The choice makes sense. The app tells the AI that today is 2026-12-10, so Christmas 2026 has not happened yet, and the most recent Christmas in the data is 2025. After that, the app warned me that there is no data for the same days a year earlier, so it could not make the comparison and did not show wrong numbers.
+
+I also checked the other two questions I tried. "How did the last two weeks go?" gave 2026-11-27 to 2026-12-10, which is 14 days ending on the last day with data. "How was Black Friday?" gave 2026-11-27, the day after Thanksgiving. What I learned is that the AI only chooses dates, so I check those dates against a calendar, and the code stops a bad period from turning into wrong numbers.
