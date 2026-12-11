@@ -1,7 +1,7 @@
+# PadelHub Planner
 
 ## The Plan
 
-# PadelHub Planner
 **Who will use it.** The owner or manager of a padel club, who wants to plan promotions and staffing without reading spreadsheets. The person outside this course who will try it is Matias Leighton, owner of PADELHUB.
 
 **What they choose or type, and what they see.** The owner types a question in plain English, such as "How are bookings this week compared with the same week last year?" or picks a date range. They see a table and a chart of bookings for the chosen dates this year and last year, the holiday or university break on those days if there is one, and one sentence that says what changed and what to try, for example "Bookings are 10% lower than the same day last year, during university winter break; consider a promo code for students."
@@ -46,7 +46,7 @@ Run it with `uv run python check_numbers.py`.
 
 **The SQL join.** The query is in [`app.py`, lines 23-37](https://github.com/parmstrongbofill/padelhub-planner/blob/main/app.py#L23-L37). It joins the `bookings` table with `customers` on `b.customer_id = c.customer_id`, so that I know whether each booking was made by a student. It also joins `bookings` with `holidays` where the booking date equals the holiday date, and with `school_breaks` where the booking date is between the start and the end of a break. I used a LEFT JOIN for holidays and school breaks because most days are not holidays, and a normal join would drop those days. The dates the owner asks about go into the query as `?` parameters instead of being pasted into the text, so nobody can type commands that change the query.
 
-**The AI step.** The AI is used twice, in [`question_to_dates`](https://github.com/parmstrongbofill/padelhub-planner/blob/main/app.py#L86-L99) and in [`write_suggestion`](https://github.com/parmstrongbofill/padelhub-planner/blob/main/app.py#L116-L131). First, it reads the owner's question and returns a start date and an end date. Second, it takes the totals for the period and for the same days last year, the percent change, and the holidays and school breaks in those days, and it writes one sentence of advice. The AI never writes SQL. Its answer is only a pair of dates, and `clean_dates` checks them before they go into the query. If the AI gets it wrong, it still cannot change or damage the database, which the app opens as read-only. I need AI here because without it the owner would have to pick the dates, find the same days last year and spot the holidays by hand.
+**The AI step.** The AI is used twice, in [`question_to_dates`](https://github.com/parmstrongbofill/padelhub-planner/blob/main/app.py#L86-L99) and in [`write_suggestion`](https://github.com/parmstrongbofill/padelhub-planner/blob/main/app.py#L116-L132). First, it reads the owner's question and returns a start date and an end date. Second, it takes the totals for the period and for the same days last year, the percent change, and the holidays and school breaks in those days, and it writes one sentence of advice. The AI never writes SQL. Its answer is only a pair of dates, and `clean_dates` checks them before they go into the query. If the AI gets it wrong, it still cannot change or damage the database, which the app opens as read-only. I need AI here because without it the owner would have to pick the dates, find the same days last year and spot the holidays by hand.
 
 ## The verification question
 
@@ -55,3 +55,9 @@ I asked the app "How was Christmas week?" to see what the AI would do with a hol
 The choice makes sense. The app tells the AI that today is 2026-12-10, so Christmas 2026 has not happened yet, and the most recent Christmas in the data is 2025. After that, the app warned me that there is no data for the same days a year earlier, so it could not make the comparison and did not show wrong numbers.
 
 I also checked the other two questions I tried. "How did the last two weeks go?" gave 2026-11-27 to 2026-12-10, which is 14 days ending on the last day with data. "How was Black Friday?" gave 2026-11-27, the day after Thanksgiving. What I learned is that the AI only chooses dates, so I check those dates against a calendar, and the code stops a bad period from turning into wrong numbers.
+
+## Going further
+
+While testing the verification question, I asked the app about "Christmas week". The AI chose 2025-12-22 to 2025-12-28, but the first version of the app refused to show those days because the data has nothing from a year earlier to compare them with. I did not like that, because the owner can still learn a lot from seeing those days.
+
+So I changed the app. When there is no data for the same days last year, it now still shows this period's bookings, revenue and student share, draws the chart with one line, and shows a message that explains why there is no comparison. The AI suggestion is also written from this period alone, and it says so. The change is in the `has_comparison` check in `app.py`, and in the functions that build the chart and the suggestion, which now accept "no last year".

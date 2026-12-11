@@ -115,32 +115,38 @@ with app.setup:
 
     def write_suggestion(question, this_year, last_year):
         """AI step 2: turn the numbers into one sentence of advice for the owner."""
-        facts = {
-            "question": question,
-            "this_period": this_year,
-            "same_days_last_year": last_year,
-            "bookings_change_percent": percent_change(this_year["bookings"], last_year["bookings"]),
-            "revenue_change_percent": percent_change(this_year["revenue"], last_year["revenue"]),
-        }
+        facts = {"question": question, "this_period": this_year}
+        if last_year is not None:
+            facts["same_days_last_year"] = last_year
+            facts["bookings_change_percent"] = percent_change(this_year["bookings"], last_year["bookings"])
+            facts["revenue_change_percent"] = percent_change(this_year["revenue"], last_year["revenue"])
+        else:
+            facts["note"] = "There is no data for the same days last year, so there is no comparison."
         system_prompt = (
             "You advise the owner of a padel club. Using ONLY the facts you are given, write exactly one "
             "sentence with a practical suggestion (for example a promotion, or a staffing change). "
             "Mention holidays or university breaks only if they appear in the facts. "
+            "If there is no comparison with last year, say the advice is based on this period alone. "
             "Never invent numbers."
         )
         return ask_openrouter(system_prompt, json.dumps(facts))
 
     def build_chart_data(this_period, last_year_period):
         """Stack both periods in one table. Last year is shifted forward so the weekdays line up."""
-        this_rows = this_period.with_columns(
-            pl.col("booking_date").alias("plot_date"),
-            pl.lit("This period").alias("period"),
-        )
-        last_rows = last_year_period.with_columns(
-            (pl.col("booking_date") + pl.duration(days=YEAR_OFFSET_DAYS)).alias("plot_date"),
-            pl.lit("Same days last year").alias("period"),
-        )
-        return pl.concat([this_rows, last_rows]).with_columns(
+        tables = [
+            this_period.with_columns(
+                pl.col("booking_date").alias("plot_date"),
+                pl.lit("This period").alias("period"),
+            )
+        ]
+        if last_year_period is not None:
+            tables.append(
+                last_year_period.with_columns(
+                    (pl.col("booking_date") + pl.duration(days=YEAR_OFFSET_DAYS)).alias("plot_date"),
+                    pl.lit("Same days last year").alias("period"),
+                )
+            )
+        return pl.concat(tables).with_columns(
             pl.col("holiday").fill_null(""),
             pl.col("school_break").fill_null(""),
         )
@@ -203,57 +209,72 @@ def _(question_form):
         )
     last_year_start = start_day - timedelta(days=YEAR_OFFSET_DAYS)
     last_year_end = end_day - timedelta(days=YEAR_OFFSET_DAYS)
-    mo.stop(
-        last_year_start < first_day,
-        mo.callout(
-            mo.md(
-                f"I looked at **{start_day} to {end_day}**, but there is no data for the same days last year "
-                f"(data starts {first_day}). Try a period that starts on or after "
-                f"{first_day + timedelta(days=YEAR_OFFSET_DAYS)}."
-            ),
-            kind="warn",
-        ),
-    )
-    return end_day, last_year_end, last_year_start, question, start_day
+    has_comparison = last_year_start >= first_day
+    return end_day, first_day, has_comparison, last_year_end, last_year_start, question, start_day
 
 
 @app.cell
-def _(end_day, last_year_end, last_year_start, start_day):
+def _(end_day, has_comparison, last_year_end, last_year_start, start_day):
     this_period = get_daily_numbers(start_day, end_day)
-    last_year_period = get_daily_numbers(last_year_start, last_year_end)
-    mo.stop(this_period.is_empty() or last_year_period.is_empty(), mo.md("_No bookings found for that period._"))
+    mo.stop(this_period.is_empty(), mo.md("_No bookings found for that period._"))
     this_summary = summarize_period(this_period)
-    last_summary = summarize_period(last_year_period)
+    if has_comparison:
+        last_year_period = get_daily_numbers(last_year_start, last_year_end)
+        last_summary = summarize_period(last_year_period)
+    else:
+        last_year_period = None
+        last_summary = None
     return last_summary, last_year_period, this_period, this_summary
 
 
 @app.cell
-def _(end_day, last_summary, start_day, this_summary):
-    bookings_change = percent_change(this_summary["bookings"], last_summary["bookings"])
-    revenue_change = percent_change(this_summary["revenue"], last_summary["revenue"])
+def _(end_day, first_day, last_summary, start_day, this_summary):
+    if last_summary is None:
+        comparison_note = mo.callout(
+            mo.md(
+                f"There is no data for the same days last year (data starts {first_day}), "
+                "so these numbers are shown without a comparison."
+            ),
+            kind="warn",
+        )
+        bookings_caption = "No comparison available"
+        revenue_caption = "No comparison available"
+        student_caption = "No comparison available"
+        bookings_direction = None
+        revenue_direction = None
+    else:
+        bookings_change = percent_change(this_summary["bookings"], last_summary["bookings"])
+        revenue_change = percent_change(this_summary["revenue"], last_summary["revenue"])
+        comparison_note = mo.md("")
+        bookings_caption = f"{bookings_change:+}% vs same days last year ({last_summary['bookings']:,})"
+        revenue_caption = f"{revenue_change:+}% vs same days last year (${last_summary['revenue']:,})"
+        student_caption = f"{last_summary['student_share']}% last year"
+        bookings_direction = "increase" if bookings_change >= 0 else "decrease"
+        revenue_direction = "increase" if revenue_change >= 0 else "decrease"
     mo.vstack(
         [
             mo.md(f"## {start_day} to {end_day}"),
+            comparison_note,
             mo.hstack(
                 [
                     mo.stat(
                         label="Bookings",
                         value=f"{this_summary['bookings']:,}",
-                        caption=f"{bookings_change:+}% vs same days last year ({last_summary['bookings']:,})",
-                        direction="increase" if bookings_change >= 0 else "decrease",
+                        caption=bookings_caption,
+                        direction=bookings_direction,
                         bordered=True,
                     ),
                     mo.stat(
                         label="Revenue",
                         value=f"${this_summary['revenue']:,}",
-                        caption=f"{revenue_change:+}% vs same days last year (${last_summary['revenue']:,})",
-                        direction="increase" if revenue_change >= 0 else "decrease",
+                        caption=revenue_caption,
+                        direction=revenue_direction,
                         bordered=True,
                     ),
                     mo.stat(
                         label="Bookings by students",
                         value=f"{this_summary['student_share']}%",
-                        caption=f"{last_summary['student_share']}% last year",
+                        caption=student_caption,
                         bordered=True,
                     ),
                 ],
