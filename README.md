@@ -54,6 +54,8 @@ I asked the app "How was Christmas week?" to see what the AI would do with a hol
 
 The choice makes sense. The app tells the AI that today is 2026-12-10, so Christmas 2026 has not happened yet, and the most recent Christmas in the data is 2025. After that, the app warned me that there is no data for the same days a year earlier, so it could not make the comparison and did not show wrong numbers.
 
+(This was the first version of the app. See "Going further" for what I changed.)
+
 I also checked the other two questions I tried. "How did the last two weeks go?" gave 2026-11-27 to 2026-12-10, which is 14 days ending on the last day with data. "How was Black Friday?" gave 2026-11-27, the day after Thanksgiving. What I learned is that the AI only chooses dates, so I check those dates against a calendar, and the code stops a bad period from turning into wrong numbers.
 
 ## Going further
