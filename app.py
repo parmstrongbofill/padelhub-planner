@@ -1,0 +1,286 @@
+import marimo
+
+__generated_with = "0.26.1"
+app = marimo.App(width="medium")
+
+with app.setup:
+    import json
+    import os
+    from datetime import date, timedelta
+    from pathlib import Path
+
+    import altair as alt
+    import duckdb
+    import marimo as mo
+    import polars as pl
+    import requests
+
+    DB_FILE = Path(__file__).parent / "db" / "database.duckdb"
+    OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions"
+    MODEL = "deepseek/deepseek-v4.1-flash-1017"  # the only model the class key allows
+    YEAR_OFFSET_DAYS = 364  # 52 weeks, so every day lines up with the same weekday last year
+
+    DAILY_NUMBERS_SQL = """
+        SELECT b.booking_date,
+               COUNT(*) AS bookings,
+               SUM(b.spend) AS revenue,
+               SUM(CASE WHEN c.is_student THEN 1 ELSE 0 END) AS student_bookings,
+               MAX(h.name) AS holiday,
+               MAX(sb.name) AS school_break
+        FROM bookings AS b
+        JOIN customers AS c ON c.customer_id = b.customer_id
+        LEFT JOIN holidays AS h ON h.holiday_date = b.booking_date
+        LEFT JOIN school_breaks AS sb ON b.booking_date BETWEEN sb.start_date AND sb.end_date
+        WHERE b.booking_date BETWEEN ? AND ?
+        GROUP BY b.booking_date
+        ORDER BY b.booking_date
+    """
+
+    def get_data_range():
+        """Return the first and last day that have bookings."""
+        with duckdb.connect(str(DB_FILE), read_only=True) as connection:
+            first_day, last_day = connection.execute(
+                "SELECT MIN(booking_date), MAX(booking_date) FROM bookings"
+            ).fetchone()
+        return first_day, last_day
+
+    def get_daily_numbers(start_day, end_day):
+        """Bookings, revenue and student bookings per day, plus the holiday and school break of that day."""
+        with duckdb.connect(str(DB_FILE), read_only=True) as connection:
+            cursor = connection.execute(DAILY_NUMBERS_SQL, [start_day, end_day])
+            columns = [column[0] for column in cursor.description]
+            rows = cursor.fetchall()
+        return pl.DataFrame(rows, schema=columns, orient="row")
+
+    def ask_openrouter(system_prompt, user_text):
+        """Send one question to the AI model through OpenRouter and return its text answer."""
+        api_key = os.environ.get("OPENROUTER_API_KEY")
+        if not api_key:
+            raise RuntimeError("The OPENROUTER_API_KEY environment variable is not set.")
+        response = requests.post(
+            OPENROUTER_URL,
+            headers={"Authorization": f"Bearer {api_key}"},
+            json={
+                "model": MODEL,
+                "temperature": 0,
+                "messages": [
+                    {"role": "system", "content": system_prompt},
+                    {"role": "user", "content": user_text},
+                ],
+            },
+            timeout=60,
+        )
+        response.raise_for_status()
+        return response.json()["choices"][0]["message"]["content"].strip()
+
+    def clean_dates(start_day, end_day, first_day, last_day):
+        """Put the dates in order and keep them inside the days we have data for."""
+        if start_day > end_day:
+            start_day, end_day = end_day, start_day
+        start_day = max(start_day, first_day)
+        end_day = min(end_day, last_day)
+        if start_day > end_day:
+            raise ValueError("That period is outside the dates we have data for.")
+        return start_day, end_day
+
+    def question_to_dates(question, first_day, last_day):
+        """AI step 1: turn the owner's question into a start date and an end date."""
+        system_prompt = (
+            "You help the owner of a padel club. Turn the question into the date range it is about. "
+            f"Booking data runs from {first_day} to {last_day}, and today is {last_day}. "
+            'Reply with ONLY JSON like {"start_date": "YYYY-MM-DD", "end_date": "YYYY-MM-DD"}. '
+            "If the question names no period, use the last 14 days."
+        )
+        reply = ask_openrouter(system_prompt, question)
+        reply = reply.removeprefix("```json").removeprefix("```").removesuffix("```").strip()
+        answer = json.loads(reply)
+        start_day = date.fromisoformat(answer["start_date"])
+        end_day = date.fromisoformat(answer["end_date"])
+        return clean_dates(start_day, end_day, first_day, last_day)
+
+    def summarize_period(daily):
+        """Add up one period: total bookings, revenue, and the share of bookings made by students."""
+        bookings = int(daily["bookings"].sum())
+        return {
+            "days": daily.height,
+            "bookings": bookings,
+            "revenue": int(daily["revenue"].sum()),
+            "student_share": round(100 * int(daily["student_bookings"].sum()) / bookings),
+            "holidays": sorted(set(daily["holiday"].drop_nulls().to_list())),
+            "school_breaks": sorted(set(daily["school_break"].drop_nulls().to_list())),
+        }
+
+    def percent_change(now, before):
+        return round(100 * (now - before) / before, 1)
+
+    def write_suggestion(question, this_year, last_year):
+        """AI step 2: turn the numbers into one sentence of advice for the owner."""
+        facts = {
+            "question": question,
+            "this_period": this_year,
+            "same_days_last_year": last_year,
+            "bookings_change_percent": percent_change(this_year["bookings"], last_year["bookings"]),
+            "revenue_change_percent": percent_change(this_year["revenue"], last_year["revenue"]),
+        }
+        system_prompt = (
+            "You advise the owner of a padel club. Using ONLY the facts you are given, write exactly one "
+            "sentence with a practical suggestion (for example a promotion, or a staffing change). "
+            "Mention holidays or university breaks only if they appear in the facts. "
+            "Never invent numbers."
+        )
+        return ask_openrouter(system_prompt, json.dumps(facts))
+
+    def build_chart_data(this_period, last_year_period):
+        """Stack both periods in one table. Last year is shifted forward so the weekdays line up."""
+        this_rows = this_period.with_columns(
+            pl.col("booking_date").alias("plot_date"),
+            pl.lit("This period").alias("period"),
+        )
+        last_rows = last_year_period.with_columns(
+            (pl.col("booking_date") + pl.duration(days=YEAR_OFFSET_DAYS)).alias("plot_date"),
+            pl.lit("Same days last year").alias("period"),
+        )
+        return pl.concat([this_rows, last_rows]).with_columns(
+            pl.col("holiday").fill_null(""),
+            pl.col("school_break").fill_null(""),
+        )
+
+    def make_chart(chart_data):
+        return (
+            alt.Chart(chart_data)
+            .mark_line(point=True)
+            .encode(
+                x=alt.X("plot_date:T", title="Day (last year's line is moved forward to match weekdays)"),
+                y=alt.Y("bookings:Q", title="Bookings per day"),
+                color=alt.Color("period:N", title=None),
+                tooltip=[
+                    alt.Tooltip("booking_date:T", title="Date"),
+                    alt.Tooltip("bookings:Q", title="Bookings"),
+                    alt.Tooltip("holiday:N", title="Holiday"),
+                    alt.Tooltip("school_break:N", title="University break"),
+                ],
+            )
+            .properties(height=320)
+        )
+
+
+@app.cell
+def _():
+    mo.md(
+        """
+        # PadelHub Planner
+        Ask a question about your bookings in plain English. The planner finds the dates,
+        compares them with the same days last year, and suggests what to do.
+
+        *Example: "How were bookings over Thanksgiving week?" or "How did the last two weeks go?"*
+        """
+    )
+    return
+
+
+@app.cell
+def _():
+    question_form = mo.ui.text_area(
+        placeholder="Type your question here...",
+        full_width=True,
+        rows=2,
+    ).form(submit_button_label="Ask")
+    question_form
+    return (question_form,)
+
+
+@app.cell
+def _(question_form):
+    mo.stop(question_form.value is None, mo.md("_Ask a question above to see the numbers._"))
+    question = question_form.value
+    first_day, last_day = get_data_range()
+    try:
+        start_day, end_day = question_to_dates(question, first_day, last_day)
+    except Exception as problem:
+        mo.stop(
+            True,
+            mo.callout(mo.md(f"I could not work out the dates for that question. Details: `{problem}`"), kind="danger"),
+        )
+    last_year_start = start_day - timedelta(days=YEAR_OFFSET_DAYS)
+    last_year_end = end_day - timedelta(days=YEAR_OFFSET_DAYS)
+    mo.stop(
+        last_year_start < first_day,
+        mo.callout(
+            mo.md(
+                f"I looked at **{start_day} to {end_day}**, but there is no data for the same days last year "
+                f"(data starts {first_day}). Try a period that starts on or after "
+                f"{first_day + timedelta(days=YEAR_OFFSET_DAYS)}."
+            ),
+            kind="warn",
+        ),
+    )
+    return end_day, last_year_end, last_year_start, question, start_day
+
+
+@app.cell
+def _(end_day, last_year_end, last_year_start, start_day):
+    this_period = get_daily_numbers(start_day, end_day)
+    last_year_period = get_daily_numbers(last_year_start, last_year_end)
+    mo.stop(this_period.is_empty() or last_year_period.is_empty(), mo.md("_No bookings found for that period._"))
+    this_summary = summarize_period(this_period)
+    last_summary = summarize_period(last_year_period)
+    return last_summary, last_year_period, this_period, this_summary
+
+
+@app.cell
+def _(end_day, last_summary, start_day, this_summary):
+    bookings_change = percent_change(this_summary["bookings"], last_summary["bookings"])
+    revenue_change = percent_change(this_summary["revenue"], last_summary["revenue"])
+    mo.vstack(
+        [
+            mo.md(f"## {start_day} to {end_day}"),
+            mo.hstack(
+                [
+                    mo.stat(
+                        label="Bookings",
+                        value=f"{this_summary['bookings']:,}",
+                        caption=f"{bookings_change:+}% vs same days last year ({last_summary['bookings']:,})",
+                        direction="increase" if bookings_change >= 0 else "decrease",
+                        bordered=True,
+                    ),
+                    mo.stat(
+                        label="Revenue",
+                        value=f"${this_summary['revenue']:,}",
+                        caption=f"{revenue_change:+}% vs same days last year (${last_summary['revenue']:,})",
+                        direction="increase" if revenue_change >= 0 else "decrease",
+                        bordered=True,
+                    ),
+                    mo.stat(
+                        label="Bookings by students",
+                        value=f"{this_summary['student_share']}%",
+                        caption=f"{last_summary['student_share']}% last year",
+                        bordered=True,
+                    ),
+                ],
+                justify="start",
+            ),
+        ]
+    )
+    return
+
+
+@app.cell
+def _(last_year_period, this_period):
+    chart_data = build_chart_data(this_period, last_year_period)
+    mo.ui.altair_chart(make_chart(chart_data))
+    return
+
+
+@app.cell
+def _(last_summary, question, this_summary):
+    try:
+        suggestion = write_suggestion(question, this_summary, last_summary)
+        suggestion_box = mo.callout(mo.md(f"**Suggestion:** {suggestion}"), kind="success")
+    except Exception as problem:
+        suggestion_box = mo.callout(mo.md(f"I could not write a suggestion. Details: `{problem}`"), kind="warn")
+    suggestion_box
+    return
+
+
+if __name__ == "__main__":
+    app.run()
