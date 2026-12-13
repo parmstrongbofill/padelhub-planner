@@ -36,6 +36,12 @@ It needs a `.env` file with an `OPENROUTER_API_KEY` line. That file is not commi
 - **Customers and bookings (made up).** `db/make_data.py` generates them with a fixed random seed, shaped like a padel club: busier on weekends and evenings, quieter on holidays and during university breaks. The real PadelHub bookings are private, so they are not in this repository.
 - **University breaks.** `db/data/school_breaks.csv` was typed by hand. The dates are approximate, not taken from an official calendar.
 
+## The person who tried it
+
+Matias Leighton, the owner of PADELHUB, tried the app. He told me it was useful and that he would use it. What he liked most was the one-sentence suggestion at the end.
+
+When he asked "What was the best day of the year?", the app did not find the best day. It treated "the year" as a period and showed the whole year. His idea for going further was to be able to ask questions that are not tied to a period of dates, like this one, where the answer is a single day or a ranking. The app today only answers by period, compared with the same days last year. I leave it as the next step.
+
 ## How I know these numbers are right
 
 `check_numbers.py` counts the bookings from 2026-11-23 to 2026-11-29 in two independent ways. The first is the same SQL query the app uses, a join of bookings, customers, holidays and school breaks in DuckDB. The second reads `db/data/bookings.csv` with polars and counts the rows in that period, with no SQL at all. Both give 198, which is the number the app shows for that week.
