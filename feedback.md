@@ -1,0 +1,2 @@
+As Matias, I think its a good product, because you can be very specific and get the answer right away. It could be nice to see more information about who did the booking, what type of client was in the club that week (student, member, gender, age, etc)
+As Matías, the suggestions could be improved and go further than one sentence or more than just a promotion strategy. It could be useful to have an introductory dashboard before doing any question, to have a glimpse of comparison before typing in questions. A snapshot of comparison with key variables for the buisness.
