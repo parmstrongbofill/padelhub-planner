@@ -114,7 +114,7 @@ with app.setup:
         return round(100 * (now - before) / before, 1)
 
     def write_suggestion(question, this_year, last_year):
-        """AI step 2: turn the numbers into one sentence of advice for the owner."""
+        """AI step 2: turn the numbers into three short suggestions for the owner."""
         facts = {"question": question, "this_period": this_year}
         if last_year is not None:
             facts["same_days_last_year"] = last_year
@@ -123,8 +123,10 @@ with app.setup:
         else:
             facts["note"] = "There is no data for the same days last year, so there is no comparison."
         system_prompt = (
-            "You advise the owner of a padel club. Using ONLY the facts you are given, write exactly one "
-            "sentence with a practical suggestion (for example a promotion, or a staffing change). "
+            "You advise the owner of a padel club. Using ONLY the facts you are given, write exactly three "
+            "short suggestions, each on its own line starting with '- '. "
+            "The first is a promotion or pricing idea. The second is about staffing or court scheduling. "
+            "The third is something to watch or check next, such as a follow-up question the owner could ask. "
             "Mention holidays or university breaks only if they appear in the facts. "
             "If there is no comparison with last year, say the advice is based on this period alone. "
             "Never invent numbers."
@@ -169,6 +171,59 @@ with app.setup:
             .properties(height=320)
         )
 
+    def build_snapshot():
+        """A first look before any question: the last 4 weeks of data next to the same days last year."""
+        first_day, last_day = get_data_range()
+        start_day = last_day - timedelta(days=27)
+        this_summary = summarize_period(get_daily_numbers(start_day, last_day))
+        last_year_start = start_day - timedelta(days=YEAR_OFFSET_DAYS)
+        has_comparison = last_year_start >= first_day
+        last_summary = None
+        if has_comparison:
+            last_year_end = last_day - timedelta(days=YEAR_OFFSET_DAYS)
+            last_summary = summarize_period(get_daily_numbers(last_year_start, last_year_end))
+
+        def card(label, now, before, format_value):
+            if before is None:
+                return mo.stat(label=label, value=format_value(now), caption="No comparison available", bordered=True)
+            change = percent_change(now, before)
+            return mo.stat(
+                label=label,
+                value=format_value(now),
+                caption=f"{change:+}% vs same days last year ({format_value(before)})",
+                direction="increase" if change >= 0 else "decrease",
+                bordered=True,
+            )
+
+        def average_spend(summary):
+            return summary["revenue"] / summary["bookings"]
+
+        before = last_summary
+        return mo.vstack(
+            [
+                mo.md(f"### Snapshot: the last 4 weeks ({start_day} to {last_day})"),
+                mo.hstack(
+                    [
+                        card("Bookings", this_summary["bookings"], before and before["bookings"], lambda v: f"{v:,.0f}"),
+                        card("Revenue", this_summary["revenue"], before and before["revenue"], lambda v: f"${v:,.0f}"),
+                        card(
+                            "Average spend per booking",
+                            average_spend(this_summary),
+                            before and average_spend(before),
+                            lambda v: f"${v:,.2f}",
+                        ),
+                        card(
+                            "Bookings by students",
+                            this_summary["student_share"],
+                            before and before["student_share"],
+                            lambda v: f"{v:.0f}%",
+                        ),
+                    ],
+                    justify="start",
+                ),
+            ]
+        )
+
 
 @app.cell
 def _():
@@ -181,6 +236,12 @@ def _():
         *Example: "How were bookings over Thanksgiving week?" or "How did the last two weeks go?"*
         """
     )
+    return
+
+
+@app.cell
+def _():
+    build_snapshot()
     return
 
 
@@ -296,7 +357,7 @@ def _(last_year_period, this_period):
 def _(last_summary, question, this_summary):
     try:
         suggestion = write_suggestion(question, this_summary, last_summary)
-        suggestion_box = mo.callout(mo.md(f"**Suggestion:** {suggestion}"), kind="success")
+        suggestion_box = mo.callout(mo.md(f"**Suggestions**\n\n{suggestion}"), kind="success")
     except Exception as problem:
         suggestion_box = mo.callout(mo.md(f"I could not write a suggestion. Details: `{problem}`"), kind="warn")
     suggestion_box
