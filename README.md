@@ -18,7 +18,7 @@ Open the live app: https://padelhub-planner.onrender.com/
 
 The free plan goes to sleep when nobody uses it, so the first load can take about a minute. Type a question about the club's bookings, for example "How was Thanksgiving week?", and press Ask. The planner finds the dates, shows bookings, revenue and the student share next to the same days last year, and gives one suggestion.
 
-Walkthrough video: (link goes here after I record it)
+Walkthrough video: [WebEx recording](https://babson.webex.com/webappng/sites/babson/recording/bfada2da7b114e3ab9cf8a57df0c9688/playback) and [the same video on OneDrive](https://babson-my.sharepoint.com/:v:/r/personal/parmstrong1_babson_edu/Documents/Paula%20Armstrong%20-%20Padelhub%20Planner.mp4?d=wfbc342f674cf49f1b7f6c675ab06e5ef&csf=1&web=1&nav=eyJyZWZlcnJhbEluZm8iOnsicmVmZXJyYWxBcHAiOiJPbmVEcml2ZUZvckJ1c2luZXNzIiwicmVmZXJyYWxBcHBQbGF0Zm9ybSI6IldlYiIsInJlZmVycmFsTW9kZSI6InZpZXciLCJyZWZlcnJhbFZpZXciOiJNeUZpbGVzTGlua0NvcHkifX0&e=asK1gg)
 
 To run it on your own computer:
 
